@@ -31,7 +31,6 @@
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
   
   const props = defineProps({
-    // keep existing props optional
     polyColor: { type: String, default: '#33cc66' },
     lineColor: { type: String, default: '#3333ff' },
     pointColor: { type: String, default: '#ff3333' },
@@ -66,9 +65,23 @@
     container.value.appendChild(renderer.domElement);
   
     controls = new OrbitControls(camera, renderer.domElement);
+ 
+
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-  
+    
+    // 将中键设为平移
+    controls.mouseButtons = {
+    LEFT: THREE.MOUSE.ROTATE,
+    MIDDLE: THREE.MOUSE.PAN,
+    RIGHT: THREE.MOUSE.DOLLY
+    };
+
+    // 防止中键触发浏览器自动滚动
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button === 1) e.preventDefault();
+    }, { passive: false });
+
     const ambient = new THREE.AmbientLight(0xffffff, 0.6);
     scene.add(ambient);
     const dir = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -120,19 +133,50 @@
     }
   }
   
+  function isBoxValid(box) {
+    if (!box) return false;
+    // check finite values and not empty
+    const vals = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+    return vals.every(Number.isFinite) && !box.isEmpty();
+  }
+  
   function fitCamera() {
     const box = new THREE.Box3().setFromObject(meshGroup);
-    if (!box.isEmpty()) {
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      meshGroup.position.sub(center);
-      controls.target.set(0, 0, 0);
-      const size = box.getSize(new THREE.Vector3()).length();
-      camera.position.set(0, -size * 1.2, size * 0.8);
-      camera.near = Math.max(0.1, size / 10000);
-      camera.far = size * 100;
-      camera.updateProjectionMatrix();
+    if (!isBoxValid(box)) {
+      // nothing or invalid geometry
+      console.warn('fitCamera: invalid or empty bounding box, skip camera fit', box);
+      return;
     }
+    const center = box.getCenter(new THREE.Vector3());
+    meshGroup.position.sub(center);
+    controls.target.set(0, 0, 0);
+    const size = box.getSize(new THREE.Vector3()).length();
+    if (!Number.isFinite(size) || size === 0) {
+      console.warn('fitCamera: computed invalid size, skip', size);
+      return;
+    }
+    camera.position.set(0, -size * 1.2, size * 0.8);
+    camera.near = Math.max(0.1, size / 10000);
+    camera.far = size * 100;
+    camera.updateProjectionMatrix();
+  }
+  
+  function arrayIsFiniteFloat32(arr) {
+    if (!arr || !arr.length) return true;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (!Number.isFinite(v)) return false;
+    }
+    return true;
+  }
+  
+  function arrayIsValidUint32(arr) {
+    if (!arr || !arr.length) return true;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (!Number.isFinite(v) || v < 0 || !Number.isInteger(v)) return false;
+    }
+    return true;
   }
   
   function buildFromBuffers(payload) {
@@ -149,37 +193,65 @@
   
     let added = false;
   
+    // Polygons (mesh)
     if (payload.poly && payload.poly.positions && payload.poly.positions.byteLength && payload.poly.indices && payload.poly.indices.byteLength) {
       const posArr = new Float32Array(payload.poly.positions);
       const idxArr = new Uint32Array(payload.poly.indices);
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-      geom.setIndex(new THREE.BufferAttribute(idxArr, 1));
-      geom.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({ color: props.polyColor, side: THREE.DoubleSide });
-      const mesh = new THREE.Mesh(geom, mat);
-      meshGroup.add(mesh);
-      added = true;
+  
+      if (!arrayIsFiniteFloat32(posArr)) {
+        console.warn('buildFromBuffers: poly positions contain non-finite values — skipping poly geometry', posArr.slice(0, 30));
+      } else if (!arrayIsValidUint32(idxArr)) {
+        console.warn('buildFromBuffers: poly indices invalid — skipping poly geometry', idxArr.slice(0, 30));
+      } else if (posArr.length % 3 !== 0) {
+        console.warn('buildFromBuffers: poly positions length not divisible by 3 — skipping', posArr.length);
+      } else {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        geom.setIndex(new THREE.BufferAttribute(idxArr, 1));
+        try {
+          geom.computeVertexNormals();
+        } catch (e) {
+          console.warn('computeVertexNormals failed:', e);
+        }
+        const mat = new THREE.MeshStandardMaterial({ color: props.polyColor, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geom, mat);
+        meshGroup.add(mesh);
+        added = true;
+      }
     }
   
+    // Lines
     if (payload.lines && payload.lines.positions && payload.lines.positions.byteLength) {
       const posArr = new Float32Array(payload.lines.positions);
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-      const mat = new THREE.LineBasicMaterial({ color: props.lineColor });
-      const lines = new THREE.LineSegments(geom, mat);
-      meshGroup.add(lines);
-      added = true;
+      if (!arrayIsFiniteFloat32(posArr)) {
+        console.warn('buildFromBuffers: line positions contain non-finite values — skipping lines', posArr.slice(0, 30));
+      } else if (posArr.length % 3 !== 0) {
+        console.warn('buildFromBuffers: line positions length not divisible by 3 — skipping', posArr.length);
+      } else {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        const mat = new THREE.LineBasicMaterial({ color: props.lineColor });
+        const lines = new THREE.LineSegments(geom, mat);
+        meshGroup.add(lines);
+        added = true;
+      }
     }
   
+    // Points
     if (payload.points && payload.points.positions && payload.points.positions.byteLength) {
       const posArr = new Float32Array(payload.points.positions);
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-      const mat = new THREE.PointsMaterial({ color: props.pointColor, size: props.pointSize, sizeAttenuation: true });
-      const pts = new THREE.Points(geom, mat);
-      meshGroup.add(pts);
-      added = true;
+      if (!arrayIsFiniteFloat32(posArr)) {
+        console.warn('buildFromBuffers: point positions contain non-finite values — skipping points', posArr.slice(0, 30));
+      } else if (posArr.length % 3 !== 0) {
+        console.warn('buildFromBuffers: point positions length not divisible by 3 — skipping', posArr.length);
+      } else {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        const mat = new THREE.PointsMaterial({ color: props.pointColor, size: props.pointSize, sizeAttenuation: true });
+        const pts = new THREE.Points(geom, mat);
+        meshGroup.add(pts);
+        added = true;
+      }
     }
   
     hasContent.value = added;
@@ -200,6 +272,7 @@
         console.error('Worker error:', data.error || data);
         return;
       }
+      console.log(data)
       buildFromBuffers(data);
     });
     worker.addEventListener('error', (err) => {
@@ -220,13 +293,12 @@
     const f = (e.target.files && e.target.files[0]) ? e.target.files[0] : null;
     if (!f) return;
     try {
-      // use arrayBuffer for transfer efficiency
       const ab = await f.arrayBuffer();
       await loadBufferToWorker(ab, f.name);
     } catch (err) {
       console.error('读取文件失败', err);
+      loading.value = false;
     } finally {
-      // reset input so same file can be selected again if needed
       try { fileInput.value.value = ''; } catch (e) {}
     }
   }
@@ -246,13 +318,13 @@
       await loadBufferToWorker(ab, f.name);
     } catch (err) {
       console.error('拖放读取失败', err);
+      loading.value = false;
     }
   }
   
   function clearFile() {
     currentFileName.value = '';
     hasContent.value = false;
-    // clear geometries
     while (meshGroup.children.length) {
       const c = meshGroup.children[0];
       meshGroup.remove(c);

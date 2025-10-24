@@ -1,8 +1,8 @@
 <template>
   <div style="display:flex; height:100vh;width:100vw ">
-    <div style="flex:1; border-right:1px solid #F00;">
+    <!-- <div style="flex:1; border-right:1px solid #F00;">
       <Viewer @ready="onViewerReady"  @frame="onFrame" />
-    </div>
+    </div> -->
 
     <div style="width:480px; padding:8px; box-sizing:border-box;">
       <div style="height:40px; display:flex; align-items:center; gap:8px;">
@@ -18,17 +18,17 @@
       </div>
     </div>
 
-    <!--
-    <div style="width:240px; padding:8px; box-sizing:border-box;">
+    
+    <!-- <div style="width:640px; padding:8px; box-sizing:border-box;">
       <div style="width:800px;height:600px;">
         <DxfViewer ref="viewer" />
         <button @click="loadSample">加载 public/sample.dxf</button>
       </div>
 
-    </div>-->
+    </div> -->
 
-    <div style="width:480px; padding:8px; box-sizing:border-box;">
-      <div>
+    <div style="width:1500px; height:900px;padding:8px; box-sizing:border-box;">
+      <div id="root">
         <h2>GeoJSON -> three.js Demo (Worker + Chunking)</h2>
         <GeoViewer />
         <p style="padding:10px;">
